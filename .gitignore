@@ -1,0 +1,18 @@
+# Virtual environment
+.venv/
+
+# Environment variables (CONTIENE SEGRETI!)
+.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
