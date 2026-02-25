@@ -1,0 +1,244 @@
+# Yayà Chef — Specifica Funzionale
+
+## Architettura Backend
+
+### Pattern: Layered Architecture (Architettura a Strati)
+
+Ogni richiesta attraversa 3 livelli:
+```
+Richiesta dall'app Flutter
+        ↓
+┌─────────────────────┐
+│   ROUTER (routers/)  │  ← Riceve la richiesta, valida i dati
+├─────────────────────┤
+│  SERVICE (services/) │  ← Logica di business
+├─────────────────────┤
+│   MODEL (models/)    │  ← Parla con il database
+└─────────────────────┘
+```
+
+### Struttura Cartelle
+```
+app/
+├── main.py              → Entry point FastAPI
+├── config.py            → Variabili d'ambiente
+├── database.py          → Connessione database
+├── models/              → Tabelle del database 
+├── schemas/             → Validazione dati request/response (corrispettivo di DTO)
+├── routers/             → Endpoint HTTP
+├── services/            → Logica di business
+├── middleware/           → Autenticazione, rate limiting
+└── utils/               → Funzioni helper
+```
+
+
+## Panoramica
+Yayà Chef è un'applicazione di ricette potenziata dall'AI (Claude di Anthropic).
+Il backend espone API REST che permettono agli utenti di registrarsi, 
+generare ricette tramite intelligenza artificiale e gestire la propria 
+collezione di ricette.
+
+### Informazioni Tecniche
+- **Base URL:** `http://localhost:8000/api/v1`
+- **Autenticazione:** JWT Bearer Token
+- **Formato risposte:** JSON
+- **Versione:** 0.1.0 (Beta)
+
+---
+
+## 1. Gestione Utenti (Auth & Users)
+
+### Descrizione
+Sistema completo di autenticazione e gestione profilo utente.
+L'utente si registra con email e password, riceve un token JWT 
+per autenticarsi nelle richieste successive, e può gestire il 
+proprio profilo con preferenze alimentari.
+
+### Operazioni
+
+#### 1.1 Registrazione
+- **Cosa fa:** Crea un nuovo account utente
+- **Endpoint:** `POST /api/v1/auth/register`
+- **Dati richiesti:** nome, email, password
+- **Regole:** 
+  - Email deve essere unica (no duplicati)
+  - Password minimo 8 caratteri
+  - La password viene salvata come hash (mai in chiaro)
+- **Risposta:** Dati utente + token JWT
+
+#### 1.2 Login
+- **Cosa fa:** Autentica un utente esistente
+- **Endpoint:** `POST /api/v1/auth/login`
+- **Dati richiesti:** email, password
+- **Regole:**
+  - Verifica che l'email esista
+  - Verifica che la password corrisponda all'hash salvato
+- **Risposta:** Token JWT
+
+#### 1.3 Profilo Utente
+- **Cosa fa:** Visualizza i dati del proprio profilo
+- **Endpoint:** `GET /api/v1/users/me`
+- **Autenticazione:** Richiesta (JWT)
+- **Risposta:** Nome, email, preferenze alimentari, data iscrizione
+
+#### 1.4 Aggiornamento Profilo
+- **Cosa fa:** Modifica nome e/o preferenze alimentari
+- **Endpoint:** `PUT /api/v1/users/me`
+- **Autenticazione:** Richiesta (JWT)
+- **Dati modificabili:** nome, preferenze alimentari
+- **Regole:**
+  - Non si può cambiare l'email (per ora)
+  - Le preferenze alimentari includono: dieta (onnivoro, vegetariano, 
+    vegano), allergie, intolleranze
+
+#### 1.5 Eliminazione Account
+- **Cosa fa:** Cancella l'account e tutti i dati associati
+- **Endpoint:** `DELETE /api/v1/users/me`
+- **Autenticazione:** Richiesta (JWT)
+- **Regole:**
+  - Cancella anche tutte le ricette dell'utente
+  - Azione irreversibile
+
+---
+
+## 2. Generazione Ricette AI
+
+### Descrizione
+Cuore dell'applicazione. L'utente fornisce ingredienti disponibili, 
+preferenze e vincoli, e l'AI genera una ricetta completa e strutturata.
+Il backend fa da proxy sicuro verso l'API di Claude, aggiungendo 
+l'API key senza esporla al client.
+
+### Operazioni
+
+#### 2.1 Genera Ricetta
+- **Cosa fa:** Invia una richiesta a Claude e restituisce una ricetta
+- **Endpoint:** `POST /api/v1/recipes/generate`
+- **Autenticazione:** Richiesta (JWT)
+- **Dati richiesti:**
+  - `ingredients` — lista ingredienti disponibili (obbligatorio)
+  - `dish_type` — tipo di piatto: primo, secondo, dolce, ecc. (opzionale)
+  - `cuisine` — cucina preferita: italiana, giapponese, ecc. (opzionale)
+  - `max_time_minutes` — tempo massimo di preparazione (opzionale)
+  - `servings` — numero di porzioni (opzionale, default: 4)
+- **Regole:**
+  - Tiene conto delle preferenze alimentari dell'utente (allergie, dieta)
+  - La ricetta generata viene salvata automaticamente nel DB
+  - Rate limiting: massimo 10 generazioni al giorno (piano free)
+- **Risposta:** Ricetta completa in formato strutturato (vedi sezione 4)
+
+---
+
+## 3. Gestione Ricette (CRUD)
+
+### Descrizione
+Gestione della collezione personale di ricette generate.
+L'utente può visualizzare lo storico, salvare le preferite, 
+cercare e filtrare.
+
+### Operazioni
+
+#### 3.1 Lista Ricette
+- **Cosa fa:** Restituisce tutte le ricette dell'utente
+- **Endpoint:** `GET /api/v1/recipes`
+- **Autenticazione:** Richiesta (JWT)
+- **Filtri disponibili (query params):**
+  - `?favorite=true` — solo le preferite
+  - `?difficulty=facile` — per difficoltà
+  - `?search=carbonara` — ricerca nel titolo
+  - `?page=1&limit=20` — paginazione
+- **Risposta:** Lista di ricette con paginazione
+
+#### 3.2 Dettaglio Ricetta
+- **Cosa fa:** Restituisce una singola ricetta completa
+- **Endpoint:** `GET /api/v1/recipes/{recipe_id}`
+- **Autenticazione:** Richiesta (JWT)
+- **Regole:**
+  - L'utente può vedere solo le proprie ricette
+- **Risposta:** Ricetta completa con tutti i dettagli
+
+#### 3.3 Aggiorna Ricetta (Preferito)
+- **Cosa fa:** Aggiunge/rimuove una ricetta dai preferiti
+- **Endpoint:** `PATCH /api/v1/recipes/{recipe_id}/favorite`
+- **Autenticazione:** Richiesta (JWT)
+- **Dati richiesti:** `is_favorite` (true/false)
+- **Risposta:** Ricetta aggiornata
+
+#### 3.4 Elimina Ricetta
+- **Cosa fa:** Cancella una ricetta dallo storico
+- **Endpoint:** `DELETE /api/v1/recipes/{recipe_id}`
+- **Autenticazione:** Richiesta (JWT)
+- **Regole:**
+  - L'utente può cancellare solo le proprie ricette
+- **Risposta:** Conferma eliminazione
+
+---
+
+## 4. Formato Ricetta (Schema JSON)
+
+Ogni ricetta generata dall'AI segue questa struttura:
+```json
+{
+  "id": 1,
+  "title": "Pasta alla Norma",
+  "description": "Piatto tradizionale siciliano con melanzane",
+  "servings": 4,
+  "prep_time_minutes": 15,
+  "cook_time_minutes": 25,
+  "difficulty": "facile",
+  "ingredients": [
+    {"name": "Pasta", "quantity": "320", "unit": "g"},
+    {"name": "Melanzane", "quantity": "2", "unit": "pezzi"}
+  ],
+  "steps": [
+    {"order": 1, "instruction": "Taglia le melanzane a cubetti", "duration_minutes": 5},
+    {"order": 2, "instruction": "Friggi le melanzane in olio", "duration_minutes": 10}
+  ],
+  "nutritional_info": {
+    "calories_per_serving": 420,
+    "protein_g": 14,
+    "carbs_g": 58,
+    "fat_g": 12
+  },
+  "tags": ["siciliano", "vegetariano", "pasta"],
+  "tips": "Sala le melanzane 30 minuti prima per eliminare l'amaro",
+  "is_favorite": false,
+  "created_at": "2026-02-25T14:30:00Z"
+}
+```
+
+---
+
+## 5. Rate Limiting
+
+### Regole
+- **Generazione ricette AI:** 10 richieste / giorno per utente
+- **Altre API:** 100 richieste / minuto per utente
+- **Risposta quando superato:** HTTP 429 (Too Many Requests)
+
+---
+
+## 6. Codici di Errore
+
+| Codice | Significato | Esempio |
+|--------|-------------|---------|
+| 200 | Successo | Richiesta completata |
+| 201 | Creato | Registrazione riuscita |
+| 400 | Richiesta errata | Dati mancanti o non validi |
+| 401 | Non autenticato | Token JWT mancante o scaduto |
+| 403 | Non autorizzato | Accesso a ricetta di un altro utente |
+| 404 | Non trovato | Ricetta inesistente |
+| 429 | Troppe richieste | Rate limit superato |
+| 500 | Errore server | Errore interno o Claude non risponde |
+
+---
+
+## 7. Roadmap Futura (Post-Beta)
+
+Funzionalità pianificate per le versioni successive:
+- [ ] Cambio password
+- [ ] Reset password via email
+- [ ] Condivisione ricette tra utenti
+- [ ] Ricette pubbliche / community
+- [ ] Piano premium con più generazioni giornaliere
+- [ ] Immagini generate per le ricette
